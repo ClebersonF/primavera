@@ -78,7 +78,7 @@ export interface RiscoLicenciamento {
   validadoPor?: string;
 }
 
-export const CATEGORIAS_RISCO = ["prazo_orgao", "exigencia_tecnica", "ambiental", "fundiario_juridico", "projeto", "custo_taxas", "outro"] as const;
+export const CATEGORIAS_RISCO = ["prazo_orgao", "exigencia_tecnica", "ambiental", "fundiario_juridico", "projeto", "custo_taxas", "saude_seguranca", "outro"] as const;
 export type CategoriaRisco = (typeof CATEGORIAS_RISCO)[number];
 export const CATEGORIA_RISCO_LABEL: Record<CategoriaRisco, string> = {
   prazo_orgao: "Prazo do órgão",
@@ -87,6 +87,7 @@ export const CATEGORIA_RISCO_LABEL: Record<CategoriaRisco, string> = {
   fundiario_juridico: "Fundiário / jurídico",
   projeto: "Projeto / compatibilização",
   custo_taxas: "Custo e taxas",
+  saude_seguranca: "Saúde e segurança (biológico, SST)",
   outro: "Outro",
 };
 

@@ -91,3 +91,14 @@ describe("Pendência 7 — fundo de retenção", () => {
     expect(s.retencoesLiberadas).toHaveLength(1);
   });
 });
+
+describe("Guia de implantação — risco de saúde e segurança", () => {
+  it("aceita a categoria saúde e segurança (ex.: febre maculosa) no risco do licenciamento", async () => {
+    const { CATEGORIAS_RISCO, CATEGORIA_RISCO_LABEL, incluirRisco } = await import("../src/loteadora/regulatorio");
+    expect(CATEGORIAS_RISCO).toContain("saude_seguranca");
+    expect(CATEGORIA_RISCO_LABEL.saude_seguranca).toMatch(/Saúde e segurança/);
+    const proc = { riscos: [] } as unknown as Parameters<typeof incluirRisco>[0];
+    const r = incluirRisco(proc, { descricao: "Febre maculosa (carrapato-estrela) na APP", probabilidade: 3, impacto: 4, revisadoEm: "2026-12-01", categoria: "saude_seguranca" });
+    expect(r.riscos?.at(-1)?.categoria).toBe("saude_seguranca");
+  });
+});
