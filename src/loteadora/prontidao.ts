@@ -266,8 +266,9 @@ export function prontidaoGoLive(s: LoteadoraState, x: ExtrasProntidao = {}): Ite
 
   const ajuste = s.etapas.find((e) => e.id === ETAPA_AJUSTE_ID);
   if (ajuste) {
-    const v = ajuste.orcado + (ajuste.realizadoAnterior ?? 0);
-    add({ id: "rateio", titulo: "Rateio do ajuste por disciplina", ok: v <= 0.005, responsavel: "Sol Maior", modelo: "etapas", detalhe: v <= 0.005 ? "Ajuste distribuído entre as disciplinas." : `${brl(v)} ainda na etapa "a distribuir".` });
+    const orc = ajuste.orcado, real = ajuste.realizadoAnterior ?? 0;
+    const pend = [orc > 0.005 ? `${brl(orc)} de orçado` : "", real > 0.005 ? `${brl(real)} de realizado anterior` : ""].filter(Boolean);
+    add({ id: "rateio", titulo: "Rateio do ajuste por disciplina", ok: !pend.length, responsavel: "Sol Maior", modelo: "etapas", detalhe: !pend.length ? "Ajuste distribuído entre as disciplinas." : `${pend.join(" e ")} ainda na etapa "a distribuir".` });
   }
 
   const pd = s.ficha.planoDiretor;
