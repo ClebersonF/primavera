@@ -16,6 +16,8 @@ export interface FichaEmpreendimento {
   areaBrutaM2?: number;
   areaCessaoM2?: number;
   areaVendavelM2?: number;
+  /** Quantidade de lotes do projeto aprovado (para conferir o espelho completo). */
+  lotesPrevistos?: number;
   /** v1.1 — análise obrigatória do Plano Diretor da cidade (F1.02/F1.03, Módulo 1). */
   planoDiretor?: AnalisePlanoDiretor;
 }
@@ -87,6 +89,7 @@ export function cleanFicha(v: unknown): FichaEmpreendimento | null {
   if (typeof v.uf === "string" && /^[A-Z]{2}$/.test(v.uf)) f.uf = v.uf;
   if (typeof v.cnpjSpe === "string" && /^\d{14}$/.test(v.cnpjSpe)) f.cnpjSpe = v.cnpjSpe;
   for (const k of ["areaBrutaM2", "areaCessaoM2", "areaVendavelM2"] as const) if (nonNeg(v[k])) f[k] = v[k] as number;
+  if (Number.isInteger(v.lotesPrevistos) && (v.lotesPrevistos as number) > 0 && (v.lotesPrevistos as number) <= MAX_LOTES) f.lotesPrevistos = v.lotesPrevistos as number;
   const pd = cleanPlanoDiretor(v.planoDiretor);
   if (pd) f.planoDiretor = pd;
   return f;
