@@ -1,3 +1,5 @@
+import type { Membro, Papel } from "./alcadas";
+import { ocultarComprador, type Comprador } from "./comercial";
 import { cleanLoteadora, EMPTY_LOTEADORA, type LoteadoraState } from "./state";
 
 /**
@@ -49,6 +51,33 @@ export const LISTAS_COMERCIAL = ["reservas", "propostas", "vendas"] as const;
 
 /** Coleções que guardam dados pessoais de compradores (CPF/CNPJ): acesso restrito no Odoo. */
 export const COLECOES_PESSOAIS = new Set(["comercial.reservas", "comercial.propostas", "comercial.vendas"]);
+
+/** Papéis da obra que veem CPF/CNPJ e contato dos compradores (além da diretoria do app). */
+export const PAPEIS_DADOS_PESSOAIS: readonly Papel[] = ["presidente", "juridico", "comercial"];
+
+type ComComprador = { comprador?: Comprador };
+
+/** Registros com o comprador oculto nas coleções de dados pessoais (o resto passa igual). */
+export function ocultarPessoais(regs: readonly Registro[]): Registro[] {
+  return regs.map((r) => {
+    const d = r.dados as ComComprador | null;
+    if (!COLECOES_PESSOAIS.has(r.colecao) || !d?.comprador) return r as Registro;
+    return { ...r, dados: { ...d, comprador: ocultarComprador(d.comprador) } };
+  });
+}
+
+/** Algum registro traz comprador oculto? (nunca pode ser gravado de volta) */
+export const temDadoOculto = (regs: readonly Registro[]) =>
+  regs.some((r) => COLECOES_PESSOAIS.has(r.colecao) && (r.dados as ComComprador | null)?.comprador?.oculto === true);
+
+/** Estado com os compradores ocultos (cópias de segurança e leituras sem permissão). */
+export const ocultarPessoaisEstado = (s: LoteadoraState): LoteadoraState => montar(ocultarPessoais(particionar(s)));
+
+/** Papel na Equipe da obra pelo e-mail do login (sem diferenciar maiúsculas). */
+export function papelDoEmail(equipe: readonly Pick<Membro, "email" | "papel">[], email: string | undefined): Papel | undefined {
+  const e = (email ?? "").trim().toLowerCase();
+  return e ? equipe.find((m) => (m.email ?? "").trim().toLowerCase() === e)?.papel : undefined;
+}
 
 const OBRA = "obra";
 const COMERCIAL_CAMPOS = "comercial";

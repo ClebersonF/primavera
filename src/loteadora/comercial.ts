@@ -32,23 +32,41 @@ export function isValidCpf(v: string): boolean {
 export const docValido = (v: string) => isValidCpf(v) || isValidCnpj(v);
 
 export interface Comprador {
-  /** CPF ou CNPJ, só dígitos. */
+  /** CPF ou CNPJ, só dígitos (ou com "*" quando oculto). */
   doc: string;
   nome: string;
   contato?: string;
+  /**
+   * Dado pessoal oculto pelo servidor: o papel de quem lê não vê CPF/CNPJ nem contato do comprador
+   * (só Presidência, Jurídico, Comercial e a diretoria veem). Nunca é gravado de volta.
+   */
+  oculto?: true;
 }
 
 function cleanComprador(v: unknown): Comprador | null {
   if (!isObj(v)) return null;
-  const doc = typeof v.doc === "string" ? v.doc.replace(/\D/g, "") : "";
   const nome = text(v.nome, 160);
+  if (v.oculto === true) {
+    const doc = typeof v.doc === "string" ? v.doc.replace(/[^\d*]/g, "") : "";
+    if (!nome || !/^[\d*]{11}$|^[\d*]{14}$/.test(doc) || !doc.includes("*")) return null;
+    return { doc, nome, oculto: true };
+  }
+  const doc = typeof v.doc === "string" ? v.doc.replace(/\D/g, "") : "";
   if (!docValido(doc) || !nome) return null;
   const contato = optText(v.contato, 160);
   return { doc, nome, ...(contato ? { contato } : {}) };
 }
 
+/** Comprador sem CPF/CNPJ completo nem contato (para papéis que não lidam com dados pessoais). */
+export function ocultarComprador(c: Comprador): Comprador {
+  if (c.oculto) return c;
+  const doc = c.doc.length === 11 ? `***${c.doc.slice(3, 9)}**` : `**${c.doc.slice(2, 12)}**`;
+  return { doc, nome: c.nome, oculto: true };
+}
+
 /** CPF/CNPJ mascarado para telas e listas (***.456.789-** ). */
 export function docMascarado(doc: string): string {
+  // Já oculto pelo servidor: os dígitos escondidos vêm como "*".
   return doc.length === 11 ? `***.${doc.slice(3, 6)}.${doc.slice(6, 9)}-**` : `**.${doc.slice(2, 5)}.${doc.slice(5, 8)}/${doc.slice(8, 12)}-**`;
 }
 
