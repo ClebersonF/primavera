@@ -50,6 +50,7 @@ export * from "./resources/profile";
 export * from "./import/activities";
 export * from "./feasibility/feasibility";
 export * from "./feasibility/parcelamento";
+export * from "./feasibility/loteTipo";
 export * from "./licensing/condoLotes";
 export * from "./licensing/homologacao";
 export * from "./delivery/delivery";
