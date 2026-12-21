@@ -102,3 +102,49 @@ describe("quadras e cenários", () => {
     expect(grandes.every((c) => c.parametros.testadaM * c.parametros.profundidadeM >= 300)).toBe(true);
   });
 });
+
+describe("lotes de borda e tipos de área", () => {
+  const hexagono = () =>
+    [
+      [0, 0],
+      [380, -60],
+      [560, 120],
+      [520, 380],
+      [180, 420],
+      [-40, 240],
+    ].map(([x, y]) => deslocarMetros(ORIG, x!, y!));
+
+  it("aproveita o recorte da gleba com lotes de borda dentro dos mínimos", () => {
+    const g = hexagono();
+    const livre = { ...PARCELAMENTO_PADRAO, areasPublicasPct: 0 };
+    const sem = estudarParcelamento(g, [], livre);
+    const comLivre = estudarParcelamento(g, [], { ...livre, lotesBorda: true });
+    expect(sem.lotesBorda).toBe(0);
+    expect(comLivre.lotesBorda).toBeGreaterThan(5);
+    // Sem mínimo de áreas públicas, o recorte vira área vendável.
+    expect(comLivre.areaVendavelM2).toBeGreaterThan(sem.areaVendavelM2);
+    const com = estudarParcelamento(g, [], { ...PARCELAMENTO_PADRAO, lotesBorda: true });
+    for (const l of com.lotes.filter((x) => x.borda)) {
+      expect(l.areaM2).toBeGreaterThanOrEqual(125);
+      expect(l.areaM2).toBeGreaterThanOrEqual(0.4 * 250 - 0.01);
+      expect(l.areaM2).toBeLessThanOrEqual(250.01);
+    }
+    const soma = com.areaVendavelM2 + com.areaViasM2 + com.areaPublicaM2 + com.areaPreservadaM2;
+    expect(Math.abs(soma - com.areaGlebaM2) / com.areaGlebaM2).toBeLessThan(0.02);
+    expect(com.areaPublicaPct).toBeGreaterThanOrEqual(15 - 0.01);
+  });
+
+  it("APP, mata e lago não contam como área pública; praça conta", () => {
+    const g = quadradoPelaArea(ORIG, 120_000);
+    const mata = quadradoPelaArea(deslocarMetros(ORIG, 60, 60), 8_000);
+    const semTipo = estudarParcelamento(g, [mata], { ...PARCELAMENTO_PADRAO });
+    const comoMata = estudarParcelamento(g, [mata], { ...PARCELAMENTO_PADRAO }, ["mata"]);
+    const comoPraca = estudarParcelamento(g, [mata], { ...PARCELAMENTO_PADRAO }, ["praca"]);
+    expect(semTipo.areaPreservadaM2).toBe(0);
+    expect(comoPraca.areaPreservadaM2).toBe(0);
+    expect(comoMata.areaPreservadaM2).toBeGreaterThan(7_000);
+    expect(comoMata.areaPublicaPct).toBeGreaterThanOrEqual(15 - 0.01);
+    expect(comoMata.areaVendavelM2).toBeLessThanOrEqual(comoPraca.areaVendavelM2);
+    expect(comoPraca.areaVendavelM2).toBe(semTipo.areaVendavelM2);
+  });
+});
