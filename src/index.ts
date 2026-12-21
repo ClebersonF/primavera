@@ -49,6 +49,7 @@ export * from "./resources/profile";
 
 export * from "./import/activities";
 export * from "./feasibility/feasibility";
+export * from "./feasibility/parcelamento";
 export * from "./licensing/condoLotes";
 export * from "./delivery/delivery";
 export * from "./car/car";
