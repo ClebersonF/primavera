@@ -83,7 +83,24 @@ export interface ParametrosParcelamento {
   areasPublicasPct: number;
   /** Direção das ruas em graus (0 = leste); null = lado mais longo do perímetro. */
   direcaoGraus: number | null;
+  /** Aproveita o recorte da gleba com lotes de borda irregulares. */
+  lotesBorda?: boolean;
+  /** Área mínima do lote de borda (m²); padrão 125 (Lei 6.766). */
+  loteMinimoBordaM2?: number;
+  /** Frente mínima do lote de borda (m); padrão 5. */
+  testadaMinimaM?: number;
 }
+
+/** Tipo de área marcada na gleba. Praça e institucional contam como área pública; APP, mata e lago, não. */
+export type TipoArea = "app" | "mata" | "lago" | "praca" | "institucional";
+
+export const TIPOS_AREA: Record<TipoArea, { rotulo: string; computavel: boolean }> = {
+  app: { rotulo: "APP", computavel: false },
+  mata: { rotulo: "Mata a preservar", computavel: false },
+  lago: { rotulo: "Lago / nascente", computavel: false },
+  praca: { rotulo: "Praça / área verde", computavel: true },
+  institucional: { rotulo: "Área institucional", computavel: true },
+};
 
 export const PARCELAMENTO_PADRAO: ParametrosParcelamento = {
   testadaM: 10,
@@ -104,6 +121,8 @@ export interface LoteEstudo {
   quadra: string;
   /** Número do lote dentro da quadra. */
   numero: number;
+  /** Lote de borda: recorte irregular da gleba, com área e frente mínimas. */
+  borda?: boolean;
 }
 
 export interface ResultadoParcelamento {
@@ -121,6 +140,10 @@ export interface ResultadoParcelamento {
   aproveitamentoPct: number;
   /** Lotes perdidos por cair em área a preservar. */
   lotesBloqueados: number;
+  /** Lotes de borda (irregulares) entre os traçados. */
+  lotesBorda: number;
+  /** APP, mata e lago: preservados e fora do cômputo de áreas públicas. */
+  areaPreservadaM2: number;
 }
 
 type P = { x: number; y: number };
@@ -178,6 +201,36 @@ function retanguloDentro(r: P[], poly: P[]) {
   return pts.every((p) => dentro(p, poly));
 }
 
+/** Recorte de Sutherland–Hodgman: `sujeito` (qualquer) dentro da janela convexa `janela` (anti-horária ou horária). */
+function recortar(sujeito: P[], janela: P[]): P[] {
+  let saida = sujeito;
+  const orient = Math.sign(
+    janela.reduce((s, a, i) => {
+      const b = janela[(i + 1) % janela.length]!;
+      return s + a.x * b.y - b.x * a.y;
+    }, 0),
+  );
+  for (let i = 0; i < janela.length && saida.length; i++) {
+    const a = janela[i]!;
+    const b = janela[(i + 1) % janela.length]!;
+    const lado = (p: P) => orient * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    const entrada = saida;
+    saida = [];
+    for (let j = 0; j < entrada.length; j++) {
+      const p = entrada[j]!;
+      const q = entrada[(j + 1) % entrada.length]!;
+      const lp = lado(p);
+      const lq = lado(q);
+      if (lp >= 0) saida.push(p);
+      if (lp >= 0 !== lq >= 0) {
+        const t = lp / (lp - lq);
+        saida.push({ x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
+      }
+    }
+  }
+  return saida;
+}
+
 function sobrepoe(r: P[], area: P[]) {
   return r.some((p) => dentro(p, area)) || area.some((p) => dentro(p, r));
 }
@@ -186,6 +239,8 @@ export function estudarParcelamento(
   perimetro: Vertice[],
   preservar: Vertice[][],
   params: ParametrosParcelamento = PARCELAMENTO_PADRAO,
+  /** Tipo de cada área de `preservar` (mesma ordem); sem tipo, a área conta como pública. */
+  tipos: (TipoArea | undefined)[] = [],
 ): ResultadoParcelamento {
   if (perimetro.length < 3) throw new Error("Desenhe o perímetro do terreno antes do estudo.");
   const { testadaM: t, profundidadeM: prof, larguraViaM: via, comprimentoQuadraM: quadra } = params;
@@ -208,7 +263,11 @@ export function estudarParcelamento(
   const maxY = Math.max(...poly.map((p) => p.y));
 
   const porQuadra = Math.max(1, Math.floor(quadra / t));
-  const lotesLocais: { r: P[]; bloco: string }[] = [];
+  const bordas = params.lotesBorda === true;
+  const minimoBorda = params.loteMinimoBordaM2 ?? 125;
+  const frenteMinima = params.testadaMinimaM ?? 5;
+  /** `r` = retângulo do traçado (para faixas e vãos); `forma` = polígono do lote (recortado na borda). */
+  const lotesLocais: { r: P[]; forma: P[]; bloco: string; borda: boolean }[] = [];
   let ciclo = 0;
   const viasLocais: P[][] = [];
   // Vias longitudinais por faixa (y inicial): a via do topo de um ciclo é a base do seguinte, então
@@ -254,8 +313,22 @@ export function estudarParcelamento(
         if (retanguloDentro(r, poly)) {
           if (zonas.some((z) => sobrepoe(r, z))) bloqueados++;
           else {
-            lotesLocais.push({ r, bloco: `${ciclo}-${bloco}` });
+            lotesLocais.push({ r, forma: r, bloco: `${ciclo}-${bloco}`, borda: false });
             if (y0 === yVia + via) usada = true;
+          }
+        } else if (bordas) {
+          // Lote de borda: a parte do retângulo dentro da gleba, se tiver área e frente mínimas.
+          const forma = recortar(poly, r);
+          const area = forma.length >= 3 ? areaPoly(forma) : 0;
+          const yFrente = y0 === yVia + via ? y0 : y1;
+          const naFrente = forma.filter((p) => Math.abs(p.y - yFrente) < 0.01).map((p) => p.x);
+          const frente = naFrente.length >= 2 ? Math.max(...naFrente) - Math.min(...naFrente) : 0;
+          if (area >= minimoBorda && area >= 0.4 * t * prof && frente >= frenteMinima) {
+            if (zonas.some((z) => sobrepoe(forma, z))) bloqueados++;
+            else {
+              lotesLocais.push({ r, forma, bloco: `${ciclo}-${bloco}`, borda: true });
+              if (y0 === yVia + via) usada = true;
+            }
           }
         }
         contados++;
@@ -281,7 +354,8 @@ export function estudarParcelamento(
         ]);
     }
     if (daFaixa.length) {
-      const xs = daFaixa.flatMap((l) => [l.r[0]!.x, l.r[1]!.x]);
+      // A via vai só até onde há frente de lote dentro da gleba.
+      const xs = daFaixa.flatMap((l) => l.forma.map((p) => p.x));
       const x0 = Math.min(...xs);
       const x1 = Math.max(...xs);
       // A fileira de cima (frente para cima) é servida pela via do próximo ciclo; a de baixo,
@@ -302,12 +376,16 @@ export function estudarParcelamento(
     ]);
   // Áreas de via sem repetição (a via do topo de um ciclo é a base do seguinte).
   const vistas = new Set<string>();
-  const vias = viasLocais.filter((v) => {
-    const k = v.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(";");
-    if (vistas.has(k)) return false;
-    vistas.add(k);
-    return true;
-  });
+  const vias = viasLocais
+    .filter((v) => {
+      const k = v.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(";");
+      if (vistas.has(k)) return false;
+      vistas.add(k);
+      return true;
+    })
+    // A via termina no perímetro: só a parte dentro da gleba entra no desenho e na conta.
+    .map((v) => recortar(poly, v))
+    .filter((v) => v.length >= 3 && areaPoly(v) > 1);
   const areaVias = vias.reduce((s, v) => s + areaPoly(v), 0);
 
   const paraVertices = (r: P[]) =>
@@ -315,20 +393,27 @@ export function estudarParcelamento(
       const q = girarP(p, direcao);
       return deslocarMetros(origem, q.x, q.y);
     });
-  const areaLote = t * prof;
-  const sobra = Math.max(0, areaGleba - lotesLocais.length * areaLote - areaVias);
-  const minimoPublico = (params.areasPublicasPct / 100) * areaGleba;
-  const converter = Math.min(
-    lotesLocais.length,
-    Math.max(0, Math.ceil((minimoPublico - sobra) / areaLote)),
+  const areas = lotesLocais.map((l) => areaPoly(l.forma));
+  const sobra = Math.max(0, areaGleba - areas.reduce((s, a) => s + a, 0) - areaVias);
+  // APP, mata e lago ficam na sobra, mas não contam para o mínimo de áreas públicas.
+  const naoComputavel = Math.min(
+    sobra,
+    zonas.reduce((s, z, i) => {
+      const tipo = tipos[i];
+      return tipo && !TIPOS_AREA[tipo].computavel ? s + areaPoly(z) : s;
+    }, 0),
   );
+  const minimoPublico = (params.areasPublicasPct / 100) * areaGleba;
+  let falta = minimoPublico - (sobra - naoComputavel);
   // Converte os lotes da última fileira (topo do desenho), que formam um bloco contínuo.
-  const ordem = lotesLocais
+  const publicos = new Set<number>();
+  for (const o of lotesLocais
     .map((l, i) => ({ i, y: l.r[0]!.y, x: l.r[0]!.x }))
-    .sort((a, b) => b.y - a.y || a.x - b.x)
-    .slice(0, converter)
-    .map((o) => o.i);
-  const publicos = new Set(ordem);
+    .sort((a, b) => b.y - a.y || a.x - b.x)) {
+    if (falta <= 0) break;
+    publicos.add(o.i);
+    falta -= areas[o.i]!;
+  }
 
   // Numeração das quadras e dos lotes dentro de cada quadra.
   const nomeQuadra = new Map<string, string>();
@@ -341,26 +426,30 @@ export function estudarParcelamento(
   });
   const lotes: LoteEstudo[] = lotesLocais.map((l, i) => ({
     id: `lote-${i + 1}`,
-    vertices: paraVertices(l.r),
-    areaM2: areaLote,
+    vertices: paraVertices(l.forma),
+    areaM2: Math.round(areas[i]! * 10) / 10,
+    ...(l.borda ? { borda: true } : {}),
     quadra: nomeQuadra.get(l.bloco)!,
     numero: numeros[i]!,
     publico: publicos.has(i),
   }));
-  const vendaveis = lotes.length - converter;
-  const areaPublica = sobra + converter * areaLote;
+  const vendaveis = lotes.length - publicos.size;
+  const areaVendavel = lotes.reduce((s, l, i) => (publicos.has(i) ? s : s + areas[i]!), 0);
+  const areaPublica = sobra - naoComputavel + [...publicos].reduce((s, i) => s + areas[i]!, 0);
   return {
     direcaoGraus: Math.round(direcao * 10) / 10,
     areaGlebaM2: areaGleba,
     lotes,
     vias: vias.map(paraVertices),
     lotesVendaveis: vendaveis,
-    areaVendavelM2: vendaveis * areaLote,
+    areaVendavelM2: Math.round(areaVendavel),
     areaViasM2: areaVias,
     areaPublicaM2: areaPublica,
     areaPublicaPct: areaGleba ? Math.round((areaPublica / areaGleba) * 1000) / 10 : 0,
-    aproveitamentoPct: areaGleba ? Math.round(((vendaveis * areaLote) / areaGleba) * 1000) / 10 : 0,
+    aproveitamentoPct: areaGleba ? Math.round((areaVendavel / areaGleba) * 1000) / 10 : 0,
     lotesBloqueados: bloqueados,
+    lotesBorda: lotes.filter((l, i) => l.borda && !publicos.has(i)).length,
+    areaPreservadaM2: naoComputavel,
   };
 }
 
@@ -426,11 +515,15 @@ export function cenariosDeParcelamento(
   preservar: Vertice[][],
   base: ParametrosParcelamento,
   precoM2: number,
-  opcoes: { lotes?: { testadaM: number; profundidadeM: number }[]; loteMinimoM2?: number } = {},
+  opcoes: {
+    lotes?: { testadaM: number; profundidadeM: number }[];
+    loteMinimoM2?: number;
+    tipos?: (TipoArea | undefined)[];
+  } = {},
 ): CenarioParcelamento[] {
   const tipos = opcoes.lotes ?? LOTES_TIPO;
   const minimo = opcoes.loteMinimoM2 ?? 125;
-  const auto = estudarParcelamento(perimetro, preservar, { ...base, direcaoGraus: null }).direcaoGraus;
+  const auto = estudarParcelamento(perimetro, preservar, { ...base, direcaoGraus: null }, opcoes.tipos).direcaoGraus;
   const direcoes = [auto, (auto + 90) % 180];
   const out: CenarioParcelamento[] = [];
   for (const tipo of tipos) {
@@ -438,7 +531,7 @@ export function cenariosDeParcelamento(
     for (const [k, dir] of direcoes.entries()) {
       const parametros = { ...base, ...tipo, direcaoGraus: dir };
       try {
-        const resultado = estudarParcelamento(perimetro, preservar, parametros);
+        const resultado = estudarParcelamento(perimetro, preservar, parametros, opcoes.tipos);
         if (!resultado.lotesVendaveis) continue;
         out.push({
           id: `${tipo.testadaM}x${tipo.profundidadeM}-${k}`,
