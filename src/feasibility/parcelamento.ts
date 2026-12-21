@@ -713,6 +713,46 @@ export function estudarPorEixos(
     }
   });
 
+  // Lotes em leque em volta de cada balão: trapézios com a frente tangente ao balão e o fundo
+  // mais largo; área próxima à do lote-tipo e frente mínima respeitada. Os que batem na rua de
+  // chegada, em outros lotes ou fora da gleba ficam de fora, como nos demais.
+  pontosRuas.forEach((pts, i) => {
+    if (!ruas[i]!.balao || pts.length < 2) return;
+    const c = pts[pts.length - 1]!;
+    const ant = pts[pts.length - 2]!;
+    const R = via + 0.05;
+    const anel = (R + prof) ** 2 - R ** 2;
+    let theta = Math.max((2 * t * prof) / anel, (2 * Math.atan(frenteMinima / 2 / R)));
+    const n = Math.floor((2 * Math.PI) / theta);
+    if (n < 1) return;
+    theta = (2 * Math.PI) / n;
+    const chegada = Math.atan2(ant.y - c.y, ant.x - c.x);
+    const quadra = `R${i + 1}C`;
+    const raioFrente = R / Math.cos(theta / 2);
+    const raioFundo = (R + prof) / Math.cos(theta / 2);
+    const ponto = (ang: number, r: number) => ({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
+    for (let j = 0; j < n; j++) {
+      const a0 = chegada + theta / 2 + j * theta;
+      const a1 = a0 + theta;
+      const forma0 = [ponto(a0, raioFrente), ponto(a1, raioFrente), ponto(a1, raioFundo), ponto(a0, raioFundo)];
+      let forma = forma0;
+      let borda = false;
+      if (!retanguloDentro(forma0, poly)) {
+        if (!bordas) continue;
+        forma = recortar(poly, forma0);
+        const area = forma.length >= 3 ? areaPoly(forma) : 0;
+        if (area < minimoBorda || area < 0.4 * t * prof) continue;
+        borda = true;
+      }
+      if (zonas.some((z) => sobrepoe(forma, z))) {
+        bloqueados++;
+        continue;
+      }
+      if (!livre(forma)) continue;
+      lotesLocais.push({ forma, quadra, borda, ordem: ordem++ });
+    }
+  });
+
   const viasNaGleba = vias.map((v) => recortar(poly, v)).filter((v) => v.length >= 3 && areaPoly(v) > 1);
   const areaVias = Math.round(areaUniaoNaGleba(vias, poly));
   const areas = lotesLocais.map((l) => areaPoly(l.forma));
