@@ -7,6 +7,7 @@ import {
   deslocarMetros,
   emMetrosDe,
   estudarParcelamento,
+  estudarPorEixos,
   premissasDoParcelamento,
   quadradoPelaArea,
   type Vertice,
@@ -146,5 +147,67 @@ describe("lotes de borda e tipos de área", () => {
     expect(comoMata.areaPublicaPct).toBeGreaterThanOrEqual(15 - 0.01);
     expect(comoMata.areaVendavelM2).toBeLessThanOrEqual(comoPraca.areaVendavelM2);
     expect(comoPraca.areaVendavelM2).toBe(semTipo.areaVendavelM2);
+  });
+});
+
+describe("traçado por eixos desenhados", () => {
+  const dentroP = (p: { x: number; y: number }, poly: { x: number; y: number }[]) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i]!;
+      const b = poly[j]!;
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  const gleba = () => quadradoPelaArea(ORIG, 120_000);
+  const m = (x: number, y: number) => deslocarMetros(ORIG, x, y);
+  const semSobreposicao = (r: ReturnType<typeof estudarPorEixos>) => {
+    const lotes = r.lotes.map((l) => l.vertices.map((v) => emMetrosDe(ORIG, v)));
+    for (let x = -170; x <= 170; x += 3)
+      for (let y = -170; y <= 170; y += 3) {
+        const n = lotes.filter((l) => dentroP({ x, y }, l)).length;
+        expect(n).toBeLessThanOrEqual(1);
+      }
+  };
+
+  it("loteia os dois lados de uma rua reta, sem sobreposição", () => {
+    const r = estudarPorEixos(gleba(), [], [{ vertices: [m(-160, 0), m(160, 0)] }], {
+      ...PARCELAMENTO_PADRAO,
+      areasPublicasPct: 0,
+    });
+    // 320 m / 10 m = 32 lotes por lado.
+    expect(r.lotes.length).toBe(64);
+    expect(new Set(r.lotes.map((l) => l.quadra))).toEqual(new Set(["R1A", "R1B"]));
+    expect(Math.abs(r.areaViasM2 - 320 * 12) / (320 * 12)).toBeLessThan(0.05);
+    semSobreposicao(r);
+  });
+
+  it("rua em L com balão: sem lotes na dobra sobrepostos e balão no sistema viário", () => {
+    const eixo = { vertices: [m(-150, -120), m(-150, 100), m(120, 100)] };
+    const sem = estudarPorEixos(gleba(), [], [eixo], { ...PARCELAMENTO_PADRAO, areasPublicasPct: 0 });
+    const com = estudarPorEixos(gleba(), [], [{ ...eixo, balao: true }], {
+      ...PARCELAMENTO_PADRAO,
+      areasPublicasPct: 0,
+    });
+    semSobreposicao(sem);
+    semSobreposicao(com);
+    expect(com.areaViasM2).toBeGreaterThan(sem.areaViasM2);
+    expect(com.lotes.length).toBeLessThan(sem.lotes.length);
+    const soma = com.areaVendavelM2 + com.areaViasM2 + com.areaPublicaM2 + com.areaPreservadaM2;
+    expect(Math.abs(soma - com.areaGlebaM2) / com.areaGlebaM2).toBeLessThan(0.02);
+  });
+
+  it("respeita áreas marcadas e o mínimo de áreas públicas; exige uma rua", () => {
+    const ruas = [
+      { vertices: [m(-160, -80), m(160, -80)] },
+      { vertices: [m(-160, 80), m(160, 80)] },
+    ];
+    const lago = quadradoPelaArea(m(0, -50), 900);
+    const r = estudarPorEixos(gleba(), [lago], ruas, { ...PARCELAMENTO_PADRAO }, ["lago"]);
+    expect(r.lotesBloqueados).toBeGreaterThan(0);
+    expect(r.areaPreservadaM2).toBeGreaterThan(800);
+    expect(r.areaPublicaPct).toBeGreaterThanOrEqual(15 - 0.01);
+    expect(() => estudarPorEixos(gleba(), [], [], { ...PARCELAMENTO_PADRAO })).toThrow();
   });
 });
