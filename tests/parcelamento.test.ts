@@ -193,9 +193,30 @@ describe("traçado por eixos desenhados", () => {
     semSobreposicao(sem);
     semSobreposicao(com);
     expect(com.areaViasM2).toBeGreaterThan(sem.areaViasM2);
-    expect(com.lotes.length).toBeLessThan(sem.lotes.length);
+    // Em volta do balão entram lotes em leque.
+    expect(com.lotes.some((l) => l.quadra === "R1C")).toBe(true);
     const soma = com.areaVendavelM2 + com.areaViasM2 + com.areaPublicaM2 + com.areaPreservadaM2;
     expect(Math.abs(soma - com.areaGlebaM2) / com.areaGlebaM2).toBeLessThan(0.02);
+  });
+
+  it("balão de retorno recebe lotes em leque com área e frente mínimas", () => {
+    const r = estudarPorEixos(gleba(), [], [{ vertices: [m(-160, 0), m(0, 0)], balao: true }], {
+      ...PARCELAMENTO_PADRAO,
+      areasPublicasPct: 0,
+    });
+    const leque = r.lotes.filter((l) => l.quadra === "R1C");
+    expect(leque.length).toBeGreaterThanOrEqual(5);
+    for (const l of leque) {
+      expect(l.areaM2).toBeGreaterThanOrEqual(125);
+      const [f0, f1] = l.vertices.map((v) => emMetrosDe(ORIG, v));
+      expect(Math.hypot(f1!.x - f0!.x, f1!.y - f0!.y)).toBeGreaterThanOrEqual(5 - 1e-6);
+    }
+    // Nenhum lote em leque do lado da rua de chegada (oeste).
+    for (const l of leque) {
+      const cx = l.vertices.map((v) => emMetrosDe(ORIG, v)).reduce((s, p) => s + p.x, 0) / 4;
+      expect(cx).toBeGreaterThan(-12);
+    }
+    semSobreposicao(r);
   });
 
   it("respeita áreas marcadas e o mínimo de áreas públicas; exige uma rua", () => {
