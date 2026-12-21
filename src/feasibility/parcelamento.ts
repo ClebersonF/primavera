@@ -100,6 +100,10 @@ export interface LoteEstudo {
   areaM2: number;
   /** Convertido em área pública para atender o percentual mínimo. */
   publico: boolean;
+  /** Quadra do traçado ("Q1", "Q2"…), numerada de baixo para cima e da esquerda para a direita. */
+  quadra: string;
+  /** Número do lote dentro da quadra. */
+  numero: number;
 }
 
 export interface ResultadoParcelamento {
@@ -204,12 +208,24 @@ export function estudarParcelamento(
   const maxY = Math.max(...poly.map((p) => p.y));
 
   const porQuadra = Math.max(1, Math.floor(quadra / t));
-  const lotesLocais: { r: P[] }[] = [];
+  const lotesLocais: { r: P[]; bloco: string }[] = [];
+  let ciclo = 0;
   const viasLocais: P[][] = [];
+  // Vias longitudinais por faixa (y inicial): a via do topo de um ciclo é a base do seguinte, então
+  // as extensões se unem em vez de somar duas vezes.
+  const longitudinais = new Map<number, { y: number; x0: number; x1: number }>();
+  const addLongitudinal = (y: number, x0: number, x1: number) => {
+    const k = Math.round(y * 100);
+    const cur = longitudinais.get(k);
+    longitudinais.set(
+      k,
+      cur ? { y, x0: Math.min(cur.x0, x0), x1: Math.max(cur.x1, x1) } : { y, x0, x1 },
+    );
+  };
   let bloqueados = 0;
 
   // Ciclo vertical: via, fileira de lotes (frente para baixo), fileira (frente para cima).
-  for (let y = minY; y + via < maxY; y += via + 2 * prof) {
+  for (let y = minY; y + via < maxY; y += via + 2 * prof, ciclo++) {
     const yVia = y;
     let usada = false;
     const vaos = new Set<number>();
@@ -220,9 +236,11 @@ export function estudarParcelamento(
       // Ruas transversais: a cada `porQuadra` lotes, um vão do tamanho da via.
       let x = minX;
       let contados = 0;
+      let bloco = 0;
       while (x + t <= maxX) {
         if (contados === porQuadra) {
           contados = 0;
+          bloco++;
           vaos.add(Math.round(x * 100) / 100);
           x += via;
           continue;
@@ -236,7 +254,7 @@ export function estudarParcelamento(
         if (retanguloDentro(r, poly)) {
           if (zonas.some((z) => sobrepoe(r, z))) bloqueados++;
           else {
-            lotesLocais.push({ r });
+            lotesLocais.push({ r, bloco: `${ciclo}-${bloco}` });
             if (y0 === yVia + via) usada = true;
           }
         }
@@ -268,24 +286,20 @@ export function estudarParcelamento(
       const x1 = Math.max(...xs);
       // A fileira de cima (frente para cima) é servida pela via do próximo ciclo; a de baixo,
       // por esta.
-      if (usada)
-        viasLocais.push([
-          { x: x0, y: yVia },
-          { x: x1, y: yVia },
-          { x: x1, y: yVia + via },
-          { x: x0, y: yVia + via },
-        ]);
+      if (usada) addLongitudinal(yVia, x0, x1);
       const topo = yVia + via + 2 * prof;
       if (daFaixa.some((l) => l.r[0]!.y === yVia + via + prof) && topo + via <= maxY + via)
-        viasLocais.push([
-          { x: x0, y: topo },
-          { x: x1, y: topo },
-          { x: x1, y: topo + via },
-          { x: x0, y: topo + via },
-        ]);
+        addLongitudinal(topo, x0, x1);
     }
   }
 
+  for (const l of longitudinais.values())
+    viasLocais.push([
+      { x: l.x0, y: l.y },
+      { x: l.x1, y: l.y },
+      { x: l.x1, y: l.y + via },
+      { x: l.x0, y: l.y + via },
+    ]);
   // Áreas de via sem repetição (a via do topo de um ciclo é a base do seguinte).
   const vistas = new Set<string>();
   const vias = viasLocais.filter((v) => {
@@ -316,10 +330,21 @@ export function estudarParcelamento(
     .map((o) => o.i);
   const publicos = new Set(ordem);
 
+  // Numeração das quadras e dos lotes dentro de cada quadra.
+  const nomeQuadra = new Map<string, string>();
+  const contagem = new Map<string, number>();
+  const numeros = lotesLocais.map((l) => {
+    if (!nomeQuadra.has(l.bloco)) nomeQuadra.set(l.bloco, `Q${nomeQuadra.size + 1}`);
+    const n = (contagem.get(l.bloco) ?? 0) + 1;
+    contagem.set(l.bloco, n);
+    return n;
+  });
   const lotes: LoteEstudo[] = lotesLocais.map((l, i) => ({
     id: `lote-${i + 1}`,
     vertices: paraVertices(l.r),
     areaM2: areaLote,
+    quadra: nomeQuadra.get(l.bloco)!,
+    numero: numeros[i]!,
     publico: publicos.has(i),
   }));
   const vendaveis = lotes.length - converter;
@@ -372,4 +397,62 @@ export function conferirLoteMinimo(
   if (areaM2 < loteMinimoM2) motivos.push(`lote de ${areaM2} m² abaixo do mínimo de ${loteMinimoM2} m²`);
   if (p.testadaM < testadaMinimaM) motivos.push(`testada de ${p.testadaM} m abaixo do mínimo de ${testadaMinimaM} m`);
   return { ok: motivos.length === 0, areaM2, motivos };
+}
+
+/** Cenário de parcelamento (como num gerador de layouts): parâmetros e rendimento. */
+export interface CenarioParcelamento {
+  id: string;
+  rotulo: string;
+  parametros: ParametrosParcelamento;
+  resultado: ResultadoParcelamento;
+  /** Área vendável × preço por m² (0 sem preço). */
+  vgv: number;
+}
+
+/** Lotes-tipo testados por padrão: popular, médio e alto padrão. */
+export const LOTES_TIPO: { testadaM: number; profundidadeM: number }[] = [
+  { testadaM: 10, profundidadeM: 25 },
+  { testadaM: 12, profundidadeM: 25 },
+  { testadaM: 12, profundidadeM: 30 },
+  { testadaM: 15, profundidadeM: 30 },
+];
+
+/**
+ * Gera cenários combinando lotes-tipo e duas direções de ruas (a do lado maior e a perpendicular)
+ * e os ordena pelo VGV (ou pela área vendável, sem preço). Lotes abaixo do lote mínimo ficam de fora.
+ */
+export function cenariosDeParcelamento(
+  perimetro: Vertice[],
+  preservar: Vertice[][],
+  base: ParametrosParcelamento,
+  precoM2: number,
+  opcoes: { lotes?: { testadaM: number; profundidadeM: number }[]; loteMinimoM2?: number } = {},
+): CenarioParcelamento[] {
+  const tipos = opcoes.lotes ?? LOTES_TIPO;
+  const minimo = opcoes.loteMinimoM2 ?? 125;
+  const auto = estudarParcelamento(perimetro, preservar, { ...base, direcaoGraus: null }).direcaoGraus;
+  const direcoes = [auto, (auto + 90) % 180];
+  const out: CenarioParcelamento[] = [];
+  for (const tipo of tipos) {
+    if (tipo.testadaM * tipo.profundidadeM < minimo) continue;
+    for (const [k, dir] of direcoes.entries()) {
+      const parametros = { ...base, ...tipo, direcaoGraus: dir };
+      try {
+        const resultado = estudarParcelamento(perimetro, preservar, parametros);
+        if (!resultado.lotesVendaveis) continue;
+        out.push({
+          id: `${tipo.testadaM}x${tipo.profundidadeM}-${k}`,
+          rotulo: `${tipo.testadaM} × ${tipo.profundidadeM} m · ruas ${k === 0 ? "no lado maior" : "perpendiculares"}`,
+          parametros,
+          resultado,
+          vgv: precoM2 > 0 ? resultado.areaVendavelM2 * precoM2 : 0,
+        });
+      } catch {
+        /* parâmetros que não cabem na gleba */
+      }
+    }
+  }
+  return out.sort(
+    (a, b) => b.vgv - a.vgv || b.resultado.areaVendavelM2 - a.resultado.areaVendavelM2,
+  );
 }

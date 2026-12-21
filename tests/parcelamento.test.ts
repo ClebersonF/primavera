@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   areaPoligonoM2,
+  cenariosDeParcelamento,
+  PARCELAMENTO_PADRAO,
   conferirLoteMinimo,
   deslocarMetros,
   emMetrosDe,
@@ -74,5 +76,29 @@ describe("estudo de parcelamento da gleba", () => {
     expect(ruim.ok).toBe(false);
     expect(ruim.motivos).toHaveLength(2);
     expect(conferirLoteMinimo({ testadaM: 12, profundidadeM: 30 }, 360).ok).toBe(true);
+  });
+});
+
+describe("quadras e cenários", () => {
+  it("numera quadras e lotes", () => {
+    const r = estudarParcelamento(quadradoPelaArea(ORIG, 100_000), []);
+    const quadras = new Set(r.lotes.map((l) => l.quadra));
+    expect(quadras.size).toBeGreaterThan(3);
+    expect(r.lotes[0]!.quadra).toBe("Q1");
+    expect(r.lotes[0]!.numero).toBe(1);
+    for (const q of quadras) {
+      const nums = r.lotes.filter((l) => l.quadra === q).map((l) => l.numero);
+      expect(nums).toEqual(nums.map((_, i) => i + 1));
+    }
+  });
+
+  it("gera cenários ordenados pelo VGV e respeita o lote mínimo", () => {
+    const g = quadradoPelaArea(ORIG, 120_000);
+    const cs = cenariosDeParcelamento(g, [], { ...PARCELAMENTO_PADRAO }, 900);
+    expect(cs.length).toBeGreaterThanOrEqual(6);
+    for (let i = 1; i < cs.length; i++) expect(cs[i - 1]!.vgv).toBeGreaterThanOrEqual(cs[i]!.vgv);
+    expect(cs[0]!.vgv).toBeCloseTo(cs[0]!.resultado.areaVendavelM2 * 900, 0);
+    const grandes = cenariosDeParcelamento(g, [], { ...PARCELAMENTO_PADRAO }, 0, { loteMinimoM2: 300 });
+    expect(grandes.every((c) => c.parametros.testadaM * c.parametros.profundidadeM >= 300)).toBe(true);
   });
 });
