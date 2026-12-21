@@ -51,6 +51,7 @@ export * from "./import/activities";
 export * from "./feasibility/feasibility";
 export * from "./feasibility/parcelamento";
 export * from "./licensing/condoLotes";
+export * from "./licensing/homologacao";
 export * from "./delivery/delivery";
 export * from "./car/car";
 export * from "./car/dataFonte";
